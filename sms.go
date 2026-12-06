@@ -347,11 +347,12 @@ func (s *SMSService) GetStatus(ctx context.Context, req *GetSmsStatusRequest) (*
 	if err := requireRequest(req); err != nil {
 		return nil, err
 	}
-	if err := validateIDsLookup(req.MessageIDs, req.LocalIDs); err != nil {
+	messageIDs, localIDs, err := lookupIDs(req.MessageIDs, req.LocalIDs)
+	if err != nil {
 		return nil, err
 	}
 
-	body := &GetSmsStatusRequest{MessageIDs: uniqueIDs(req.MessageIDs), LocalIDs: uniqueIDs(req.LocalIDs)}
+	body := &GetSmsStatusRequest{MessageIDs: messageIDs, LocalIDs: localIDs}
 	return doJSON[*GetSmsStatusResponse](ctx, s.client, "QUERY", "/v1/sms/status", body)
 }
 

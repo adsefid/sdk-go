@@ -2,6 +2,7 @@ package adsefid
 
 import (
 	"encoding/json"
+	"mime"
 	"regexp"
 	"strings"
 )
@@ -103,13 +104,18 @@ func requireCombinedCountAtMost(count1, count2, maxAllowed int, message string) 
 	return nil
 }
 
-// validateIDsLookup enforces the shared rules of the get-status endpoints: at
-// least one id list, and at most maxCombinedIDsLookup distinct ids in total.
-func validateIDsLookup(messageIDs, localIDs []string) *ValidationError {
+// lookupIDs enforces the shared rules of the get-status endpoints: at least
+// one id list, and at most maxCombinedIDsLookup distinct ids in total. It
+// returns the deduplicated lists to send.
+func lookupIDs(messageIDs, localIDs []string) ([]string, []string, *ValidationError) {
 	if err := requireAtLeastOne(len(messageIDs) > 0, len(localIDs) > 0, "at least one of MessageIDs or LocalIDs is required"); err != nil {
-		return err
+		return nil, nil, err
 	}
-	return requireCombinedCountAtMost(distinctCount(messageIDs), distinctCount(localIDs), maxCombinedIDsLookup, "the combined distinct count of MessageIDs and LocalIDs must not exceed 2000")
+	messageIDs, localIDs = uniqueIDs(messageIDs), uniqueIDs(localIDs)
+	if err := requireCombinedCountAtMost(len(messageIDs), len(localIDs), maxCombinedIDsLookup, "the combined distinct count of MessageIDs and LocalIDs must not exceed 2000"); err != nil {
+		return nil, nil, err
+	}
+	return messageIDs, localIDs, nil
 }
 
 func distinctCount(values []string) int {
@@ -131,6 +137,16 @@ func validateTemplateParameters(parameters map[string]TemplateParameterValue, fi
 		if !json.Valid([]byte(value.numberValue)) {
 			return &ValidationError{Field: field, Message: "parameter " + name + " must be a finite number"}
 		}
+	}
+	return nil
+}
+
+func validateUploadHeaders(fileName, contentType string) *ValidationError {
+	if strings.ContainsAny(fileName, "\r\n\x00") {
+		return &ValidationError{Field: "fileName", Message: "must not contain CR, LF or NUL"}
+	}
+	if _, _, err := mime.ParseMediaType(contentType); err != nil || strings.ContainsAny(contentType, "\r\n\x00") {
+		return &ValidationError{Field: "contentType", Message: "must be a valid media type with no CR, LF or NUL"}
 	}
 	return nil
 }

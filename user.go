@@ -73,12 +73,14 @@ func (u *UserService) GetInfo(ctx context.Context) (*UserInfo, error) {
 
 // GetLines fetches the authenticated account's SMS lines.
 func (u *UserService) GetLines(ctx context.Context) ([]UserLine, error) {
-	return doGet[[]UserLine](ctx, u.client, "/v1/user/lines")
+	lines, err := doGet[userLines](ctx, u.client, "/v1/user/lines")
+	return lines, err
 }
 
 // GetProfiles fetches the authenticated account's Messenger profiles.
 func (u *UserService) GetProfiles(ctx context.Context) ([]UserProfile, error) {
-	return doGet[[]UserProfile](ctx, u.client, "/v1/user/profiles")
+	profiles, err := doGet[userProfiles](ctx, u.client, "/v1/user/profiles")
+	return profiles, err
 }
 
 // GetTemplates fetches a page of the authenticated account's message

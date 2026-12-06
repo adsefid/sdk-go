@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
-	"net/url"
 	"strings"
 )
 
@@ -39,45 +39,6 @@ func uniqueIDs(values []string) []string {
 	return ids
 }
 
-// buildIDsQuery builds the "?message_ids=...&local_ids=..." query string
-// shared by the get-status and similar lookup endpoints, CSV-joining each
-// slice and omitting empty ones entirely. It returns "" when both slices are
-// empty.
-func buildIDsQuery(messageIDs, localIDs []string) string {
-	parts := make([]string, 0, 2)
-	if csv := joinEscaped(messageIDs); csv != "" {
-		parts = append(parts, "message_ids="+csv)
-	}
-	if csv := joinEscaped(localIDs); csv != "" {
-		parts = append(parts, "local_ids="+csv)
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return "?" + strings.Join(parts, "&")
-}
-
-// joinEscaped query-escapes each value and joins them with a literal comma.
-// The service reads the comma as the list separator, and leaving it unescaped
-// keeps the URL about a third shorter than %2C would. Duplicates are dropped
-// because the service collapses them anyway.
-func joinEscaped(values []string) string {
-	seen := make(map[string]struct{}, len(values))
-	escaped := make([]string, 0, len(values))
-	for _, value := range values {
-		if _, dup := seen[value]; dup {
-			continue
-		}
-		seen[value] = struct{}{}
-		escaped = append(escaped, url.QueryEscape(value))
-	}
-	return strings.Join(escaped, ",")
-}
-
-func joinCSV(values []string) string {
-	return strings.Join(values, ",")
-}
-
 // doGet performs a single-attempt GET request against path (which may already
 // contain a query string) and decodes the envelope into T.
 func doGet[T any](ctx context.Context, c *Client, path string) (T, error) {
@@ -103,12 +64,9 @@ func doPostMultipart[T any](ctx context.Context, c *Client, path, fileName, cont
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
 
-	partHeader := make(map[string][]string)
-	partHeader["Content-Disposition"] = []string{
-		fmt.Sprintf(`form-data; name="file"; filename="%s"`, escapeQuotes(fileName)),
-	}
-	if contentType != "" {
-		partHeader["Content-Type"] = []string{contentType}
+	partHeader := map[string][]string{
+		"Content-Disposition": {fmt.Sprintf(`form-data; name="file"; filename="%s"`, escapeQuotes(fileName))},
+		"Content-Type":        {contentType},
 	}
 
 	part, err := writer.CreatePart(partHeader)
@@ -159,8 +117,12 @@ func doRequest[T any](ctx context.Context, c *Client, method, path, contentType 
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
-			return zero, &TransportError{Message: "request canceled or timed out", Err: err}
+		if errors.Is(err, context.Canceled) {
+			return zero, &TransportError{Message: "request canceled", Err: err}
+		}
+		var netErr net.Error
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+			return zero, &TransportError{Message: "request timed out", Err: err}
 		}
 		return zero, &TransportError{Message: "a transport-level error occurred while calling the adsefid.com API", Err: err}
 	}
@@ -182,49 +144,68 @@ func doRequest[T any](ctx context.Context, c *Client, method, path, contentType 
 		if err := json.Unmarshal(respBody, &envelope); err != nil {
 			return zero, &TransportError{Message: "failed to decode a successful adsefid.com API response", Err: err}
 		}
-		if envelope.Status == "error" {
-			return zero, mapErrorResponse(resp.StatusCode, respBody)
-		}
 		if envelope.Status != "success" || len(envelope.Data) == 0 || string(envelope.Data) == "null" {
+			if apiErr := decodeAPIError(resp.StatusCode, respBody); apiErr != nil {
+				return zero, apiErr
+			}
 			return zero, &TransportError{Message: "the adsefid.com API returned a malformed success envelope"}
 		}
 		var data T
 		if err := json.Unmarshal(envelope.Data, &data); err != nil {
 			return zero, &TransportError{Message: "failed to decode a successful adsefid.com API response", Err: err}
 		}
+		if v, ok := any(data).(validator); ok {
+			if err := v.validate(); err != nil {
+				return zero, &TransportError{Message: "the adsefid.com API returned a malformed response", Err: err}
+			}
+		}
 		return data, nil
 	}
 
-	return zero, mapErrorResponse(resp.StatusCode, respBody)
+	if apiErr := decodeAPIError(resp.StatusCode, respBody); apiErr != nil {
+		return zero, apiErr
+	}
+	apiErr := &APIError{
+		Code:           webServiceResponseCodeUnknown,
+		Name:           "UNKNOWN_ERROR",
+		HTTPStatusCode: resp.StatusCode,
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		apiErr.Code = WebServiceResponseCodeRequestLimitReached
+		apiErr.Name = "RATE_LIMITED"
+		return zero, &RateLimitError{APIError: apiErr}
+	}
+	return zero, apiErr
 }
 
-func mapErrorResponse(httpStatusCode int, respBody []byte) error {
+func decodeAPIError(httpStatusCode int, respBody []byte) error {
 	var envelope errorEnvelope
-	if err := json.Unmarshal(respBody, &envelope); err != nil || envelope.Error == nil {
-		apiErr := &APIError{
-			Code:           webServiceResponseCodeUnknown,
-			Name:           "UNKNOWN_ERROR",
-			HTTPStatusCode: httpStatusCode,
-		}
-		if httpStatusCode == http.StatusTooManyRequests {
-			apiErr.Code = WebServiceResponseCodeRequestLimitReached
-			apiErr.Name = "RATE_LIMITED"
-			return &RateLimitError{APIError: apiErr}
-		}
-		return apiErr
+	if err := json.Unmarshal(respBody, &envelope); err != nil || envelope.Status != "error" ||
+		envelope.Error == nil || envelope.Error.Code == nil || envelope.Error.Name == nil {
+		return nil
 	}
 
-	code := WebServiceResponseCode(envelope.Error.Code)
+	code := WebServiceResponseCode(*envelope.Error.Code)
 	apiErr := &APIError{
 		Code:           code,
-		Name:           envelope.Error.Name,
+		Name:           *envelope.Error.Name,
 		HTTPStatusCode: httpStatusCode,
-		Details:        envelope.Error.Details,
+		Details:        decodeErrorDetails(envelope.Error.Details),
 	}
 
 	if code == WebServiceResponseCodeMessageLimitReached || code == WebServiceResponseCodeRequestLimitReached || httpStatusCode == http.StatusTooManyRequests {
 		return &RateLimitError{APIError: apiErr}
 	}
-
 	return apiErr
+}
+
+func decodeErrorDetails(raw json.RawMessage) *APIErrorDetails {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var details APIErrorDetails
+	if json.Unmarshal(raw, &details) != nil {
+		return nil
+	}
+	return &details
 }

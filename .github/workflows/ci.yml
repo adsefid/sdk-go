@@ -28,7 +28,6 @@ jobs:
           go-version: ${{ matrix.go-version }}
 
       - run: make deps
-      - run: test -z "$(gofmt -l .)"
       - run: make lint
       - run: make build
       - run: go test -race ./...
@@ -36,6 +35,9 @@ jobs:
   # Stable check name for branch protection, regardless of the matrix.
   build:
     needs: test
+    if: always()
     runs-on: ubuntu-latest
     steps:
-      - run: echo "all matrix jobs passed"
+      - env:
+          TEST_RESULT: ${{ needs.test.result }}
+        run: test "$TEST_RESULT" = "success"

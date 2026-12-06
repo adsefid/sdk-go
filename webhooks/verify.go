@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -38,7 +39,7 @@ type rawEnvelope struct {
 	ID         string          `json:"id"`
 	Type       string          `json:"type"`
 	OccurredAt time.Time       `json:"occurred_at"`
-	Attempt    int             `json:"attempt"`
+	Attempt    *int            `json:"attempt"`
 	Version    string          `json:"version"`
 	Data       json.RawMessage `json:"data"`
 }
@@ -92,7 +93,7 @@ func VerifyWithKey(rawBody []byte, signatureHeader, timestampHeader string, key 
 	}
 	providedSignature := signatureHeader[len(signaturePrefix):]
 
-	timestampSeconds, err := strconv.ParseInt(strings.TrimSpace(timestampHeader), 10, 64)
+	timestampSeconds, err := parseTimestamp(timestampHeader)
 	if err != nil {
 		return nil, &adsefid.WebhookVerificationError{Message: "timestamp header is not a valid unix timestamp"}
 	}
@@ -114,11 +115,15 @@ func VerifyWithKey(rawBody []byte, signatureHeader, timestampHeader string, key 
 		return nil, &adsefid.WebhookVerificationError{Message: "webhook body could not be parsed as JSON"}
 	}
 
+	if envelope.ID == "" || envelope.OccurredAt.IsZero() || envelope.Attempt == nil || envelope.Version == "" {
+		return nil, &adsefid.WebhookVerificationError{Message: "webhook body is missing a required envelope field"}
+	}
+
 	meta := eventMeta{
 		id:         envelope.ID,
 		eventType:  EventType(envelope.Type),
 		occurredAt: envelope.OccurredAt,
-		attempt:    envelope.Attempt,
+		attempt:    *envelope.Attempt,
 		version:    envelope.Version,
 	}
 
@@ -128,12 +133,18 @@ func VerifyWithKey(rawBody []byte, signatureHeader, timestampHeader string, key 
 		if err := json.Unmarshal(envelope.Data, &data); err != nil {
 			return nil, &adsefid.WebhookVerificationError{Message: "webhook payload 'data' field could not be parsed for a receive event"}
 		}
+		if err := validateItems(data); err != nil {
+			return nil, &adsefid.WebhookVerificationError{Message: fmt.Sprintf("webhook payload 'data' is invalid for a receive event: %v", err)}
+		}
 		return &ReceiveEvent{eventMeta: meta, Data: data}, nil
 
 	case EventTypeStatus:
 		var data []StatusUpdateItem
 		if err := json.Unmarshal(envelope.Data, &data); err != nil {
 			return nil, &adsefid.WebhookVerificationError{Message: "webhook payload 'data' field could not be parsed for a status event"}
+		}
+		if err := validateItems(data); err != nil {
+			return nil, &adsefid.WebhookVerificationError{Message: fmt.Sprintf("webhook payload 'data' is invalid for a status event: %v", err)}
 		}
 		return &StatusEvent{eventMeta: meta, Data: data}, nil
 
@@ -142,11 +153,54 @@ func VerifyWithKey(rawBody []byte, signatureHeader, timestampHeader string, key 
 		if err := json.Unmarshal(envelope.Data, &data); err != nil {
 			return nil, &adsefid.WebhookVerificationError{Message: "webhook payload 'data' field could not be parsed for a messenger.status event"}
 		}
+		if err := validateItems(data); err != nil {
+			return nil, &adsefid.WebhookVerificationError{Message: fmt.Sprintf("webhook payload 'data' is invalid for a messenger.status event: %v", err)}
+		}
 		return &MessengerStatusEvent{eventMeta: meta, Data: data}, nil
 
 	default:
 		return nil, &adsefid.WebhookVerificationError{Message: fmt.Sprintf("unsupported webhook event type %q", envelope.Type)}
 	}
+}
+
+func parseTimestamp(header string) (int64, error) {
+	if header == "" {
+		return 0, strconv.ErrSyntax
+	}
+	for i := 0; i < len(header); i++ {
+		if header[i] < '0' || header[i] > '9' {
+			return 0, strconv.ErrSyntax
+		}
+	}
+	return strconv.ParseInt(header, 10, 64)
+}
+
+type itemValidator interface{ validate() error }
+
+func validateItems[T itemValidator](items []T) error {
+	if items == nil {
+		return errors.New("data is missing")
+	}
+	for i, item := range items {
+		if err := item.validate(); err != nil {
+			return fmt.Errorf("data[%d]: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func (i ReceivedMessageItem) validate() error {
+	if i.LineNumber == "" || i.Sender == "" || i.ReceiveDate.IsZero() {
+		return errors.New("missing a required field")
+	}
+	return nil
+}
+
+func (i StatusUpdateItem) validate() error {
+	if i.ID == "" {
+		return errors.New("missing a required field")
+	}
+	return nil
 }
 
 // signatureValid recomputes the expected HMAC-SHA256 signature for

@@ -308,6 +308,9 @@ func (m *MessengerService) UploadFile(ctx context.Context, r io.Reader, fileName
 	if err := requireNonEmpty(contentType, "contentType"); err != nil {
 		return nil, err
 	}
+	if err := validateUploadHeaders(fileName, contentType); err != nil {
+		return nil, err
+	}
 
 	return doPostMultipart[*UploadMessengerFileResponse](ctx, m.client, "/v1/messenger/file", fileName, contentType, r)
 }
@@ -359,10 +362,11 @@ func (m *MessengerService) GetStatus(ctx context.Context, req *GetMessengerStatu
 	if err := requireRequest(req); err != nil {
 		return nil, err
 	}
-	if err := validateIDsLookup(req.MessageIDs, req.LocalIDs); err != nil {
+	messageIDs, localIDs, err := lookupIDs(req.MessageIDs, req.LocalIDs)
+	if err != nil {
 		return nil, err
 	}
 
-	body := &GetMessengerStatusRequest{MessageIDs: uniqueIDs(req.MessageIDs), LocalIDs: uniqueIDs(req.LocalIDs)}
+	body := &GetMessengerStatusRequest{MessageIDs: messageIDs, LocalIDs: localIDs}
 	return doJSON[*GetMessengerStatusResponse](ctx, m.client, "QUERY", "/v1/messenger/status", body)
 }

@@ -81,6 +81,10 @@ func NewClient(apiKey string, opts ...ClientOption) (*Client, error) {
 		return nil, &ValidationError{Field: "apiKey", Message: "is required"}
 	}
 
+	if strings.ContainsAny(apiKey, "\r\n") {
+		return nil, &ValidationError{Field: "apiKey", Message: "must contain no line breaks"}
+	}
+
 	cfg := &clientConfig{
 		baseURL:   DefaultBaseURL,
 		userAgent: defaultUserAgent(),

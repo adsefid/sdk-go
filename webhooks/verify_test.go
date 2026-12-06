@@ -213,6 +213,9 @@ func TestVerifyRejections(t *testing.T) {
 		{"future timestamp", body, sign(t, vector.Secret, futureTimestamp, body), futureTimestamp, vector.Secret},
 		{"non-numeric timestamp", body, freshSignature, "not-a-number", vector.Secret},
 		{"empty timestamp", body, freshSignature, "", vector.Secret},
+		{"plus-signed timestamp", body, sign(t, vector.Secret, "+"+freshTimestamp, body), "+" + freshTimestamp, vector.Secret},
+		{"negative timestamp", body, sign(t, vector.Secret, "-5", body), "-5", vector.Secret},
+		{"padded timestamp", body, sign(t, vector.Secret, freshTimestamp, body), " " + freshTimestamp + " ", vector.Secret},
 		{"tampered body", append(body, ' '), freshSignature, freshTimestamp, vector.Secret},
 	}
 
@@ -241,6 +244,13 @@ func TestVerifyRejectsUnparseablePayloads(t *testing.T) {
 		{"unknown event type", mustFixture(t, "webhooks/unknown_type.body.json")},
 		{"not json", []byte(`<html>nope</html>`)},
 		{"json but not an object", []byte(`[1,2,3]`)},
+		{"missing id", []byte(`{"type":"status","occurred_at":"2026-04-04T12:00:00+03:30","attempt":1,"version":"1","data":[]}`)},
+		{"missing occurred_at", []byte(`{"id":"a","type":"status","attempt":1,"version":"1","data":[]}`)},
+		{"missing attempt", []byte(`{"id":"a","type":"status","occurred_at":"2026-04-04T12:00:00+03:30","version":"1","data":[]}`)},
+		{"missing version", []byte(`{"id":"a","type":"status","occurred_at":"2026-04-04T12:00:00+03:30","attempt":1,"data":[]}`)},
+		{"data is null", []byte(`{"id":"a","type":"status","occurred_at":"2026-04-04T12:00:00+03:30","attempt":1,"version":"1","data":null}`)},
+		{"status item without id", []byte(`{"id":"a","type":"status","occurred_at":"2026-04-04T12:00:00+03:30","attempt":1,"version":"1","data":[{"status_delivery":1002}]}`)},
+		{"receive item without sender", []byte(`{"id":"a","type":"receive","occurred_at":"2026-04-04T12:00:00+03:30","attempt":1,"version":"1","data":[{"id":1,"line_number":"l","message":"m","receive_date":"2026-04-04T12:00:00+03:30"}]}`)},
 		{"data is the wrong shape", []byte(`{"id":"a","type":"receive","occurred_at":"2026-04-04T12:00:00+03:30","attempt":1,"version":"1","data":"nope"}`)},
 	}
 

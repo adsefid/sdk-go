@@ -95,8 +95,8 @@ over an ambiguous doc reading:
 ## Development
 
 Run `make lint`/`make fmt`/`make build`/`make test` before finishing any change. Prerequisites:
-`gofmt`/`go vet` ship with the Go toolchain; `make lint` runs a pinned `golangci-lint` via `go run`
-under `GOTOOLCHAIN=go1.27.0`, because that linter cannot read export data from Go 1.27.2+.
+`gofmt`/`go vet` ship with the Go toolchain; `make lint` runs a pinned `golangci-lint` via `go run`;
+`make fmt` needs `goimports` on the PATH and fails when it is missing.
 
 Note: this repository's `.golangci.yml` is written in golangci-lint's v2 configuration schema
 (`version: "2"`), since that is the version available in this environment. It enables the same
