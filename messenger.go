@@ -256,7 +256,7 @@ func (m *MessengerService) SendSingle(ctx context.Context, req *SendSingleMessen
 		return nil, err
 	}
 
-	return doJSON[*SendSingleMessengerResponse](ctx, m.client, http.MethodPost, "/v1/messenger/single", req)
+	return doJSON[sendSingleMessengerWire, *SendSingleMessengerResponse](ctx, m.client, http.MethodPost, "/v1/messenger/single", req)
 }
 
 // SendBulk sends the same message to many receptors in one call. Item errors
@@ -277,7 +277,7 @@ func (m *MessengerService) SendBulk(ctx context.Context, req *SendBulkMessengerR
 	if err := requireNonEmpty(req.Profile, "Profile"); err != nil {
 		return nil, err
 	}
-	return doJSON[*SendBulkMessengerResponse](ctx, m.client, http.MethodPost, "/v1/messenger/bulk", req)
+	return doJSON[sendBulkMessengerWire, *SendBulkMessengerResponse](ctx, m.client, http.MethodPost, "/v1/messenger/bulk", req)
 }
 
 // SendP2P sends distinct, per-receptor messages in one call. Item errors are
@@ -292,7 +292,7 @@ func (m *MessengerService) SendP2P(ctx context.Context, req *SendP2PMessengerReq
 	if err := requireNonEmpty(req.Profile, "Profile"); err != nil {
 		return nil, err
 	}
-	return doJSON[*SendP2PMessengerResponse](ctx, m.client, http.MethodPost, "/v1/messenger/p2p", req)
+	return doJSON[sendP2PMessengerWire, *SendP2PMessengerResponse](ctx, m.client, http.MethodPost, "/v1/messenger/p2p", req)
 }
 
 // UploadFile uploads a file (image, video, or document, per the API's
@@ -305,11 +305,17 @@ func (m *MessengerService) UploadFile(ctx context.Context, r io.Reader, fileName
 	if err := requireNonEmpty(fileName, "fileName"); err != nil {
 		return nil, err
 	}
+	if err := requireNoControlChars(fileName, "fileName"); err != nil {
+		return nil, err
+	}
 	if err := requireNonEmpty(contentType, "contentType"); err != nil {
 		return nil, err
 	}
+	if err := requireNoControlChars(contentType, "contentType"); err != nil {
+		return nil, err
+	}
 
-	return doPostMultipart[*UploadMessengerFileResponse](ctx, m.client, "/v1/messenger/file", fileName, contentType, r)
+	return doPostMultipart[uploadMessengerFileWire, *UploadMessengerFileResponse](ctx, m.client, "/v1/messenger/file", fileName, contentType, r)
 }
 
 // Cancel cancels eligible messages by message ID or local ID.
@@ -318,14 +324,11 @@ func (m *MessengerService) Cancel(ctx context.Context, req *CancelMessengerReque
 	if err := requireRequest(req); err != nil {
 		return nil, err
 	}
-	if err := requireAtLeastOne(len(req.MessageIDs) > 0, len(req.LocalIDs) > 0, "at least one of MessageIDs or LocalIDs must be non-empty"); err != nil {
-		return nil, err
-	}
-	if err := requireCombinedCountAtMost(distinctCount(req.MessageIDs), distinctCount(req.LocalIDs), maxCombinedIDsCancel, "the combined distinct count of MessageIDs and LocalIDs must not exceed 2000"); err != nil {
+	if _, _, err := idLookup(req.MessageIDs, req.LocalIDs); err != nil {
 		return nil, err
 	}
 
-	return doJSON[*CancelMessengerResponse](ctx, m.client, http.MethodPost, "/v1/messenger/cancel", req)
+	return doJSON[cancelMessengerWire, *CancelMessengerResponse](ctx, m.client, http.MethodPost, "/v1/messenger/cancel", req)
 }
 
 // SendTemplate sends a pre-approved message template, filled in with
@@ -350,7 +353,7 @@ func (m *MessengerService) SendTemplate(ctx context.Context, req *SendTemplateMe
 		return nil, err
 	}
 
-	return doJSON[*SendTemplateMessengerResponse](ctx, m.client, http.MethodPost, "/v1/messenger/template", req)
+	return doJSON[sendTemplateMessengerWire, *SendTemplateMessengerResponse](ctx, m.client, http.MethodPost, "/v1/messenger/template", req)
 }
 
 // GetStatus looks up the delivery status of previously sent messages by
@@ -359,10 +362,11 @@ func (m *MessengerService) GetStatus(ctx context.Context, req *GetMessengerStatu
 	if err := requireRequest(req); err != nil {
 		return nil, err
 	}
-	if err := validateIDsLookup(req.MessageIDs, req.LocalIDs); err != nil {
+	messageIDs, localIDs, err := idLookup(req.MessageIDs, req.LocalIDs)
+	if err != nil {
 		return nil, err
 	}
 
-	body := &GetMessengerStatusRequest{MessageIDs: uniqueIDs(req.MessageIDs), LocalIDs: uniqueIDs(req.LocalIDs)}
-	return doJSON[*GetMessengerStatusResponse](ctx, m.client, "QUERY", "/v1/messenger/status", body)
+	body := &GetMessengerStatusRequest{MessageIDs: messageIDs, LocalIDs: localIDs}
+	return doJSON[getMessengerStatusWire, *GetMessengerStatusResponse](ctx, m.client, methodQuery, "/v1/messenger/status", body)
 }

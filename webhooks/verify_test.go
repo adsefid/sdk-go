@@ -25,7 +25,7 @@ type signatureVector struct {
 	TamperedSignature string `json:"tampered_signature"`
 }
 
-func mustFixture(t *testing.T, name string) []byte {
+func mustFixture(t testing.TB, name string) []byte {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join("testdata", filepath.FromSlash(name)))
 	if err != nil {
@@ -34,7 +34,7 @@ func mustFixture(t *testing.T, name string) []byte {
 	return body
 }
 
-func loadVector(t *testing.T) (signatureVector, []byte) {
+func loadVector(t testing.TB) (signatureVector, []byte) {
 	t.Helper()
 	var vector signatureVector
 	if err := json.Unmarshal(mustFixture(t, "webhooks/signature_vector.json"), &vector); err != nil {
@@ -45,7 +45,7 @@ func loadVector(t *testing.T) (signatureVector, []byte) {
 
 // sign reproduces exactly what the server does: HMAC-SHA256 over
 // "{timestamp}.{rawBody}" keyed with the raw secret bytes, Base64-encoded.
-func sign(t *testing.T, secretBase64, timestamp string, rawBody []byte) string {
+func sign(t testing.TB, secretBase64, timestamp string, rawBody []byte) string {
 	t.Helper()
 	key, err := base64.StdEncoding.DecodeString(secretBase64)
 	if err != nil {
@@ -194,8 +194,8 @@ func TestVerifyRejections(t *testing.T) {
 	freshTimestamp := nowTimestamp()
 	freshSignature := sign(t, vector.Secret, freshTimestamp, body)
 
-	staleTimestamp := strconv.FormatInt(time.Now().Add(-6*time.Minute).Unix(), 10)
-	futureTimestamp := strconv.FormatInt(time.Now().Add(6*time.Minute).Unix(), 10)
+	staleTimestamp := strconv.FormatInt(time.Now().Add(-10*time.Minute).Unix(), 10)
+	futureTimestamp := strconv.FormatInt(time.Now().Add(10*time.Minute).Unix(), 10)
 
 	tests := []struct {
 		name      string

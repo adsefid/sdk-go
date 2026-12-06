@@ -17,25 +17,36 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # Each matrix leg must run the toolchain it names, never an upgrade.
+      GOTOOLCHAIN: local
     strategy:
+      fail-fast: false
       matrix:
-        go-version: ["1.22", "stable"]
+        go-version: ["1.22", "1.27", "stable"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go-version }}
 
+      - run: go version
       - run: make deps
       - run: test -z "$(gofmt -l .)"
+      # The linter needs a newer Go than the 1.22 leg, so lint may fetch its own.
       - run: make lint
+        env:
+          GOTOOLCHAIN: auto
       - run: make build
       - run: go test -race ./...
+      - if: matrix.go-version == 'stable'
+        run: make fuzz
 
   # Stable check name for branch protection, regardless of the matrix.
   build:
     needs: test
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-      - run: echo "all matrix jobs passed"
+      - run: test "${{ needs.test.result }}" = success

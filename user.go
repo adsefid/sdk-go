@@ -68,17 +68,17 @@ type GetUserTemplatesResponse struct {
 
 // GetInfo fetches the authenticated account's general information.
 func (u *UserService) GetInfo(ctx context.Context) (*UserInfo, error) {
-	return doGet[*UserInfo](ctx, u.client, "/v1/user/info")
+	return doGet[userInfoWire, *UserInfo](ctx, u.client, "/v1/user/info")
 }
 
 // GetLines fetches the authenticated account's SMS lines.
 func (u *UserService) GetLines(ctx context.Context) ([]UserLine, error) {
-	return doGet[[]UserLine](ctx, u.client, "/v1/user/lines")
+	return doGet[userLinesWire, []UserLine](ctx, u.client, "/v1/user/lines")
 }
 
 // GetProfiles fetches the authenticated account's Messenger profiles.
 func (u *UserService) GetProfiles(ctx context.Context) ([]UserProfile, error) {
-	return doGet[[]UserProfile](ctx, u.client, "/v1/user/profiles")
+	return doGet[userProfilesWire, []UserProfile](ctx, u.client, "/v1/user/profiles")
 }
 
 // GetTemplates fetches a page of the authenticated account's message
@@ -113,5 +113,5 @@ func (u *UserService) GetTemplates(ctx context.Context, req *GetUserTemplatesReq
 	if len(values) > 0 {
 		path += "?" + values.Encode()
 	}
-	return doGet[*GetUserTemplatesResponse](ctx, u.client, path)
+	return doGet[getUserTemplatesWire, *GetUserTemplatesResponse](ctx, u.client, path)
 }

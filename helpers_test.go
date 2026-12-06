@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -122,8 +121,6 @@ func repeatRune(r rune, n int) string {
 func asError[T error](err error, target *T) bool {
 	return errors.As(err, target)
 }
-
-func itoa(i int) string { return strconv.Itoa(i) }
 
 // newRecordingServer starts a server that calls inspect on every request and
 // then answers with body at HTTP 200. It returns the server's base URL.

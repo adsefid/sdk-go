@@ -33,16 +33,6 @@ func WithMaxAge(maxAge time.Duration) VerifyOption {
 	}
 }
 
-// rawEnvelope is the wire shape of every webhook delivery body.
-type rawEnvelope struct {
-	ID         string          `json:"id"`
-	Type       string          `json:"type"`
-	OccurredAt time.Time       `json:"occurred_at"`
-	Attempt    int             `json:"attempt"`
-	Version    string          `json:"version"`
-	Data       json.RawMessage `json:"data"`
-}
-
 // Verify authenticates and parses one inbound webhook delivery.
 //
 // rawBody must be the exact, unmodified request body bytes (verifying against
@@ -109,43 +99,39 @@ func VerifyWithKey(rawBody []byte, signatureHeader, timestampHeader string, key 
 		return nil, &adsefid.WebhookVerificationError{Message: "webhook timestamp is older than the allowed max age"}
 	}
 
-	var envelope rawEnvelope
-	if err := json.Unmarshal(rawBody, &envelope); err != nil {
+	var kind typeWire
+	if err := json.Unmarshal(rawBody, &kind); err != nil {
 		return nil, &adsefid.WebhookVerificationError{Message: "webhook body could not be parsed as JSON"}
 	}
 
-	meta := eventMeta{
-		id:         envelope.ID,
-		eventType:  EventType(envelope.Type),
-		occurredAt: envelope.OccurredAt,
-		attempt:    envelope.Attempt,
-		version:    envelope.Version,
-	}
-
-	switch meta.eventType {
+	switch EventType(kind.Type) {
 	case EventTypeReceive:
-		var data []ReceivedMessageItem
-		if err := json.Unmarshal(envelope.Data, &data); err != nil {
-			return nil, &adsefid.WebhookVerificationError{Message: "webhook payload 'data' field could not be parsed for a receive event"}
+		var wire eventWire[receivedMessageWire]
+		if err := json.Unmarshal(rawBody, &wire); err != nil {
+			return nil, &adsefid.WebhookVerificationError{Message: "webhook payload could not be parsed for a receive event"}
+		}
+		meta, data, missing := buildEvent(&wire, (*receivedMessageWire).build)
+		if len(missing) > 0 {
+			return nil, missingError(kind.Type, missing)
 		}
 		return &ReceiveEvent{eventMeta: meta, Data: data}, nil
 
-	case EventTypeStatus:
-		var data []StatusUpdateItem
-		if err := json.Unmarshal(envelope.Data, &data); err != nil {
-			return nil, &adsefid.WebhookVerificationError{Message: "webhook payload 'data' field could not be parsed for a status event"}
+	case EventTypeStatus, EventTypeMessengerStatus:
+		var wire eventWire[statusUpdateWire]
+		if err := json.Unmarshal(rawBody, &wire); err != nil {
+			return nil, &adsefid.WebhookVerificationError{Message: "webhook payload could not be parsed for a " + kind.Type + " event"}
 		}
-		return &StatusEvent{eventMeta: meta, Data: data}, nil
-
-	case EventTypeMessengerStatus:
-		var data []StatusUpdateItem
-		if err := json.Unmarshal(envelope.Data, &data); err != nil {
-			return nil, &adsefid.WebhookVerificationError{Message: "webhook payload 'data' field could not be parsed for a messenger.status event"}
+		meta, data, missing := buildEvent(&wire, (*statusUpdateWire).build)
+		if len(missing) > 0 {
+			return nil, missingError(kind.Type, missing)
+		}
+		if meta.eventType == EventTypeStatus {
+			return &StatusEvent{eventMeta: meta, Data: data}, nil
 		}
 		return &MessengerStatusEvent{eventMeta: meta, Data: data}, nil
 
 	default:
-		return nil, &adsefid.WebhookVerificationError{Message: fmt.Sprintf("unsupported webhook event type %q", envelope.Type)}
+		return nil, &adsefid.WebhookVerificationError{Message: fmt.Sprintf("unsupported webhook event type %q", kind.Type)}
 	}
 }
 
