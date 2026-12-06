@@ -14,17 +14,18 @@ var localIDPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9\-_.:]{0,34}[A-Z
 const (
 	maxSmsMessageLength       = 900
 	maxMessengerMessageLength = 4000
-	maxCombinedIDsLookup      = 2000
-	maxCombinedIDsCancel      = 2000
+	maxCombinedIDs            = 2000
 	minReceivedCount          = 1
 	maxReceivedCount          = 499
 	minTemplatesTake          = 1
 	maxTemplatesTake          = 100
+
+	headerForbiddenChars = "\r\n\x00"
 )
 
 // validateLocalID mirrors the service, which normalizes a blank local_id to
 // "not supplied" before validating it. A nil, empty or whitespace-only value is
-// therefore accepted and simply omitted from the request.
+// therefore accepted and sent unchanged; the service then treats it as absent.
 func validateLocalID(localID *string, field string) *ValidationError {
 	if localID == nil || strings.TrimSpace(*localID) == "" {
 		return nil
@@ -89,35 +90,41 @@ func requireInRange(value, minValue, maxValue int, field string) *ValidationErro
 	return nil
 }
 
-func requireAtLeastOne(firstProvided, secondProvided bool, message string) *ValidationError {
-	if !firstProvided && !secondProvided {
-		return &ValidationError{Message: message}
+// idLookup is the single path for every request that identifies messages by id
+// lists (status lookups and cancellations). It drops duplicate ids once, then
+// enforces the shared rules on the deduplicated lists: at least one id, and at
+// most maxCombinedIDs distinct ids across both lists. It returns the lists to
+// send; a cancellation only validates with it and sends its request unchanged.
+func idLookup(messageIDs, localIDs []string) ([]string, []string, *ValidationError) {
+	messageIDs, localIDs = uniqueIDs(messageIDs), uniqueIDs(localIDs)
+	if len(messageIDs)+len(localIDs) == 0 {
+		return nil, nil, &ValidationError{Message: "at least one of MessageIDs or LocalIDs is required"}
 	}
-	return nil
+	if len(messageIDs)+len(localIDs) > maxCombinedIDs {
+		return nil, nil, &ValidationError{Message: "the combined distinct count of MessageIDs and LocalIDs must not exceed 2000"}
+	}
+	return messageIDs, localIDs, nil
 }
 
-func requireCombinedCountAtMost(count1, count2, maxAllowed int, message string) *ValidationError {
-	if count1+count2 > maxAllowed {
-		return &ValidationError{Message: message}
-	}
-	return nil
-}
-
-// validateIDsLookup enforces the shared rules of the get-status endpoints: at
-// least one id list, and at most maxCombinedIDsLookup distinct ids in total.
-func validateIDsLookup(messageIDs, localIDs []string) *ValidationError {
-	if err := requireAtLeastOne(len(messageIDs) > 0, len(localIDs) > 0, "at least one of MessageIDs or LocalIDs is required"); err != nil {
-		return err
-	}
-	return requireCombinedCountAtMost(distinctCount(messageIDs), distinctCount(localIDs), maxCombinedIDsLookup, "the combined distinct count of MessageIDs and LocalIDs must not exceed 2000")
-}
-
-func distinctCount(values []string) int {
+func uniqueIDs(values []string) []string {
 	seen := make(map[string]struct{}, len(values))
+	ids := make([]string, 0, len(values))
 	for _, value := range values {
-		seen[value] = struct{}{}
+		if _, dup := seen[value]; !dup {
+			seen[value] = struct{}{}
+			ids = append(ids, value)
+		}
 	}
-	return len(seen)
+	return ids
+}
+
+// requireNoControlChars rejects the characters that would let a value break
+// out of the multipart header it is written into.
+func requireNoControlChars(value, field string) *ValidationError {
+	if strings.ContainsAny(value, headerForbiddenChars) {
+		return &ValidationError{Field: field, Message: "must not contain CR, LF or NUL characters"}
+	}
+	return nil
 }
 
 // validateTemplateParameters rejects a number parameter with no JSON

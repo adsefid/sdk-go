@@ -14,6 +14,9 @@ const DefaultBaseURL = "https://api.adsefid.com"
 
 const sdkModulePath = "github.com/adsefid/sdk-go"
 
+// lineBreakChars are the characters that must never appear in a header value.
+const lineBreakChars = "\r\n"
+
 // Client is a client for the adsefid.com SMS Web Service API. Construct one
 // with NewClient. A *Client is safe for concurrent use by multiple
 // goroutines, as long as the *http.Client it holds is.
@@ -75,10 +78,14 @@ func WithUserAgent(userAgent string) ClientOption {
 
 // NewClient constructs a Client authenticated with apiKey, which is sent on
 // every request as the X-API-KEY header. It returns a *ValidationError if
-// apiKey is blank.
+// apiKey is blank or contains a line break, or if the base URL is not an
+// absolute http(s) URL without a query or fragment.
 func NewClient(apiKey string, opts ...ClientOption) (*Client, error) {
 	if strings.TrimSpace(apiKey) == "" {
 		return nil, &ValidationError{Field: "apiKey", Message: "is required"}
+	}
+	if strings.ContainsAny(apiKey, lineBreakChars) {
+		return nil, &ValidationError{Field: "apiKey", Message: "must not contain line breaks"}
 	}
 
 	cfg := &clientConfig{
@@ -94,7 +101,10 @@ func NewClient(apiKey string, opts ...ClientOption) (*Client, error) {
 	if err != nil || parsedBase.Host == "" || (parsedBase.Scheme != "http" && parsedBase.Scheme != "https") {
 		return nil, &ValidationError{Field: "baseURL", Message: "must be an absolute http(s) URL"}
 	}
-	if strings.TrimSpace(cfg.userAgent) == "" || strings.ContainsAny(cfg.userAgent, "\r\n") {
+	if strings.ContainsAny(cfg.baseURL, "?#") {
+		return nil, &ValidationError{Field: "baseURL", Message: "must not contain a query or fragment"}
+	}
+	if strings.TrimSpace(cfg.userAgent) == "" || strings.ContainsAny(cfg.userAgent, lineBreakChars) {
 		return nil, &ValidationError{Field: "userAgent", Message: "must be non-blank and contain no line breaks"}
 	}
 

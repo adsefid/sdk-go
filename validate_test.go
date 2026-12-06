@@ -2,6 +2,8 @@ package adsefid
 
 import (
 	"encoding/json"
+	"reflect"
+	"strconv"
 	"testing"
 )
 
@@ -133,32 +135,34 @@ func TestValidationHelpers(t *testing.T) {
 		}
 	})
 
-	t.Run("requireAtLeastOne", func(t *testing.T) {
-		if requireAtLeastOne(false, false, "need one") == nil {
-			t.Error("neither provided should be rejected")
+	t.Run("idLookup dedupes once and counts distinct ids", func(t *testing.T) {
+		messages, locals, err := idLookup([]string{"a", "b", "a", "a"}, []string{"x", "x"})
+		if err != nil || !reflect.DeepEqual(messages, []string{"a", "b"}) || !reflect.DeepEqual(locals, []string{"x"}) {
+			t.Errorf("idLookup = %v %v %v", messages, locals, err)
 		}
-		for _, tc := range [][2]bool{{true, false}, {false, true}, {true, true}} {
-			if err := requireAtLeastOne(tc[0], tc[1], "need one"); err != nil {
-				t.Errorf("%v should pass: %v", tc, err)
+		if _, _, err := idLookup(nil, []string{}); err == nil {
+			t.Error("no ids should be rejected")
+		}
+		distinct := make([]string, maxCombinedIDs)
+		for i := range distinct {
+			distinct[i] = strconv.Itoa(i)
+		}
+		if _, _, err := idLookup(distinct[:1000], distinct[1000:]); err != nil {
+			t.Errorf("exactly the limit of distinct ids should pass: %v", err)
+		}
+		if _, _, err := idLookup(distinct, []string{"extra"}); err == nil {
+			t.Error("one distinct id over the limit should be rejected")
+		}
+	})
+
+	t.Run("requireNoControlChars", func(t *testing.T) {
+		for _, bad := range []string{"a\rb", "a\nb", "a\x00b"} {
+			if requireNoControlChars(bad, "f") == nil {
+				t.Errorf("%q should be rejected", bad)
 			}
 		}
-	})
-
-	t.Run("requireCombinedCountAtMost", func(t *testing.T) {
-		if err := requireCombinedCountAtMost(1000, 1000, 2000, "too many"); err != nil {
-			t.Errorf("exactly the limit should pass: %v", err)
-		}
-		if requireCombinedCountAtMost(1000, 1001, 2000, "too many") == nil {
-			t.Error("one over the limit should be rejected")
-		}
-	})
-
-	t.Run("distinctCount", func(t *testing.T) {
-		if got := distinctCount(nil); got != 0 {
-			t.Errorf("distinctCount(nil) = %d", got)
-		}
-		if got := distinctCount([]string{"a", "b", "a", "a"}); got != 2 {
-			t.Errorf("distinctCount = %d, want 2", got)
+		if err := requireNoControlChars("ok.png", "f"); err != nil {
+			t.Errorf("a plain value should pass: %v", err)
 		}
 	})
 

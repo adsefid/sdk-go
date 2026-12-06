@@ -9,74 +9,10 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"reflect"
 	"strings"
 	"testing"
 )
-
-func TestBuildIDsQuery(t *testing.T) {
-	tests := []struct {
-		name       string
-		messageIDs []string
-		localIDs   []string
-		want       url.Values
-		wantEmpty  bool
-	}{
-		{name: "neither", wantEmpty: true},
-		{name: "empty slices", messageIDs: []string{}, localIDs: []string{}, wantEmpty: true},
-		{name: "message ids only", messageIDs: []string{"a", "b"}, want: url.Values{"message_ids": {"a,b"}}},
-		{name: "local ids only", localIDs: []string{"x"}, want: url.Values{"local_ids": {"x"}}},
-		{
-			name: "both", messageIDs: []string{"a"}, localIDs: []string{"x", "y"},
-			want: url.Values{"message_ids": {"a"}, "local_ids": {"x,y"}},
-		},
-		{
-			name: "values needing escaping", messageIDs: []string{"a b", "c%d"},
-			want: url.Values{"message_ids": {"a b,c%d"}},
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := buildIDsQuery(tc.messageIDs, tc.localIDs)
-			if tc.wantEmpty {
-				if got != "" {
-					t.Errorf("expected no query string at all, got %q", got)
-				}
-				return
-			}
-			if !strings.HasPrefix(got, "?") {
-				t.Fatalf("a non-empty query must start with '?', got %q", got)
-			}
-			parsed, err := url.ParseQuery(strings.TrimPrefix(got, "?"))
-			if err != nil {
-				t.Fatalf("parse %q: %v", got, err)
-			}
-			if parsed.Encode() != tc.want.Encode() {
-				t.Errorf("query = %v, want %v", parsed, tc.want)
-			}
-		})
-	}
-}
-
-func TestJoinCSV(t *testing.T) {
-	tests := []struct {
-		values []string
-		want   string
-	}{
-		{nil, ""},
-		{[]string{}, ""},
-		{[]string{"a"}, "a"},
-		{[]string{"a", "b", "c"}, "a,b,c"},
-		{[]string{"a,b"}, "a,b"},
-	}
-	for _, tc := range tests {
-		if got := joinCSV(tc.values); got != tc.want {
-			t.Errorf("joinCSV(%v) = %q, want %q", tc.values, got, tc.want)
-		}
-	}
-}
 
 func TestEscapeQuotes(t *testing.T) {
 	tests := []struct{ in, want string }{
@@ -246,5 +182,64 @@ func TestBaseURLPathIsKept(t *testing.T) {
 	}
 	if gotPath != "/webservice/api/v1/user/info" {
 		t.Errorf("path = %q", gotPath)
+	}
+}
+
+func TestGetRequestTargetLimitBoundary(t *testing.T) {
+	const prefix = "/v1/sms/receive?line_number="
+	for _, tc := range []struct {
+		name       string
+		basePath   string
+		extra      int
+		wantReject bool
+	}{
+		{"exactly 8000", "", 0, false},
+		{"8001", "", 1, true},
+		{"base path counts toward the limit", "/webservice/api", 1, true},
+		{"base path at the limit", "/webservice/api", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var seen int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				seen++
+				_, _ = w.Write([]byte(`{"status":"success","data":{"messages":[]}}`))
+			}))
+			defer srv.Close()
+			client, err := NewClient("k", WithBaseURL(srv.URL+tc.basePath))
+			if err != nil {
+				t.Fatal(err)
+			}
+			lineNumber := strings.Repeat("a", maxRequestTargetLength-len(tc.basePath)-len(prefix)+tc.extra)
+			_, err = client.SMS.GetReceived(context.Background(), &GetReceivedSmsRequest{LineNumber: lineNumber})
+			var validation *ValidationError
+			if tc.wantReject {
+				if !errors.As(err, &validation) || seen != 0 {
+					t.Fatalf("want a *ValidationError and no request, got %v (%d requests)", err, seen)
+				}
+				return
+			}
+			if err != nil || seen != 1 {
+				t.Fatalf("want one accepted request, got %v (%d requests)", err, seen)
+			}
+		})
+	}
+}
+
+func TestUploadRejectsHeaderInjection(t *testing.T) {
+	for _, tc := range []struct{ name, fileName, contentType string }{
+		{"newline in file name", "a.png\r\nX-Injected: 1", "image/png"},
+		{"carriage return in file name", "a\rb.png", "image/png"},
+		{"NUL in file name", "a\x00b.png", "image/png"},
+		{"newline in content type", "a.png", "image/png\r\nX-Injected: 1"},
+		{"NUL in content type", "a.png", "image/png\x00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, requests := newTestClient(t, jsonHandler(200, []byte(`{"status":"success","data":{"file_id":"f"}}`)))
+			_, err := client.Messenger.UploadFile(context.Background(), strings.NewReader("x"), tc.fileName, tc.contentType)
+			var validation *ValidationError
+			if !errors.As(err, &validation) || len(*requests) != 0 {
+				t.Fatalf("want a *ValidationError and no request, got %v (%d requests)", err, len(*requests))
+			}
+		})
 	}
 }

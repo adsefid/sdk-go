@@ -7,7 +7,7 @@ A Go client for the [adsefid.com](https://adsefid.com) SMS Web Service API. It s
 Messenger messages (single, bulk, P2P and template), checks delivery status, cancels unsent
 messages, reads inbound SMS, looks up account data, and verifies signed webhooks.
 
-The SDK uses only the standard library and needs Go 1.22 or later. It is verified against API
+The SDK uses only the standard library and needs Go 1.22 or later and is tested on Go 1.22, 1.27 and the latest stable release. It is verified against API
 documentation **v1.15.0**. Sibling SDKs exist for .NET, JavaScript, PHP and Python with the same
 shape.
 
@@ -133,8 +133,8 @@ params := map[string]adsefid.TemplateParameterValue{
 ```
 
 `RawNumber()` returns a number's exact wire text (`"1.50"` keeps its trailing zero);
-`NumberValue()` converts to `float64`. `NumberParam` rejects NaN and infinities with a
-`*ValidationError`.
+`NumberValue()` converts to `float64`. A send that carries a NaN or infinite `NumberParam`
+fails with a `*ValidationError`.
 
 Money fields (`Cost`, `TotalCost`, `CreditLeft`) are `json.Number`, so you keep the exact decimal
 the service sent. Call `.String()`, or `.Float64()` when rounding is fine.

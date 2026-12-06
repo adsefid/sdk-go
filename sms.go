@@ -277,7 +277,7 @@ func (s *SMSService) SendSingle(ctx context.Context, req *SendSingleSmsRequest) 
 		return nil, err
 	}
 
-	return doJSON[*SendSingleSmsResponse](ctx, s.client, http.MethodPost, "/v1/sms/single", req)
+	return doJSON[sendSingleSmsWire, *SendSingleSmsResponse](ctx, s.client, http.MethodPost, "/v1/sms/single", req)
 }
 
 // SendBulk sends the same message to many receptors in one call. Item errors
@@ -298,7 +298,7 @@ func (s *SMSService) SendBulk(ctx context.Context, req *SendBulkSmsRequest) (*Se
 	if err := requireNonEmpty(req.LineNumber, "LineNumber"); err != nil {
 		return nil, err
 	}
-	return doJSON[*SendBulkSmsResponse](ctx, s.client, http.MethodPost, "/v1/sms/bulk", req)
+	return doJSON[sendBulkSmsWire, *SendBulkSmsResponse](ctx, s.client, http.MethodPost, "/v1/sms/bulk", req)
 }
 
 // SendP2P sends distinct, per-receptor messages in one call. Item errors are
@@ -313,7 +313,7 @@ func (s *SMSService) SendP2P(ctx context.Context, req *SendP2PSmsRequest) (*Send
 	if err := requireNonEmpty(req.LineNumber, "LineNumber"); err != nil {
 		return nil, err
 	}
-	return doJSON[*SendP2PSmsResponse](ctx, s.client, http.MethodPost, "/v1/sms/p2p", req)
+	return doJSON[sendP2PSmsWire, *SendP2PSmsResponse](ctx, s.client, http.MethodPost, "/v1/sms/p2p", req)
 }
 
 // SendTemplate sends a pre-approved message template, filled in with
@@ -338,7 +338,7 @@ func (s *SMSService) SendTemplate(ctx context.Context, req *SendTemplateSmsReque
 		return nil, err
 	}
 
-	return doJSON[*SendTemplateSmsResponse](ctx, s.client, http.MethodPost, "/v1/sms/template", req)
+	return doJSON[sendTemplateSmsWire, *SendTemplateSmsResponse](ctx, s.client, http.MethodPost, "/v1/sms/template", req)
 }
 
 // GetStatus looks up the delivery status of previously sent messages by
@@ -347,12 +347,13 @@ func (s *SMSService) GetStatus(ctx context.Context, req *GetSmsStatusRequest) (*
 	if err := requireRequest(req); err != nil {
 		return nil, err
 	}
-	if err := validateIDsLookup(req.MessageIDs, req.LocalIDs); err != nil {
+	messageIDs, localIDs, err := idLookup(req.MessageIDs, req.LocalIDs)
+	if err != nil {
 		return nil, err
 	}
 
-	body := &GetSmsStatusRequest{MessageIDs: uniqueIDs(req.MessageIDs), LocalIDs: uniqueIDs(req.LocalIDs)}
-	return doJSON[*GetSmsStatusResponse](ctx, s.client, "QUERY", "/v1/sms/status", body)
+	body := &GetSmsStatusRequest{MessageIDs: messageIDs, LocalIDs: localIDs}
+	return doJSON[getSmsStatusWire, *GetSmsStatusResponse](ctx, s.client, methodQuery, "/v1/sms/status", body)
 }
 
 // Cancel cancels eligible messages by message ID or local ID.
@@ -361,14 +362,11 @@ func (s *SMSService) Cancel(ctx context.Context, req *CancelSmsRequest) (*Cancel
 	if err := requireRequest(req); err != nil {
 		return nil, err
 	}
-	if err := requireAtLeastOne(len(req.MessageIDs) > 0, len(req.LocalIDs) > 0, "at least one of MessageIDs or LocalIDs must be non-empty"); err != nil {
-		return nil, err
-	}
-	if err := requireCombinedCountAtMost(distinctCount(req.MessageIDs), distinctCount(req.LocalIDs), maxCombinedIDsCancel, "the combined distinct count of MessageIDs and LocalIDs must not exceed 2000"); err != nil {
+	if _, _, err := idLookup(req.MessageIDs, req.LocalIDs); err != nil {
 		return nil, err
 	}
 
-	return doJSON[*CancelSmsResponse](ctx, s.client, http.MethodPost, "/v1/sms/cancel", req)
+	return doJSON[cancelSmsWire, *CancelSmsResponse](ctx, s.client, http.MethodPost, "/v1/sms/cancel", req)
 }
 
 // GetReceived fetches inbound SMS messages received on req.LineNumber.
@@ -395,5 +393,5 @@ func (s *SMSService) GetReceived(ctx context.Context, req *GetReceivedSmsRequest
 	}
 
 	path := "/v1/sms/receive?" + values.Encode()
-	return doGet[*GetReceivedSmsResponse](ctx, s.client, path)
+	return doGet[getReceivedSmsWire, *GetReceivedSmsResponse](ctx, s.client, path)
 }

@@ -9,7 +9,6 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"net/url"
 	"strings"
 )
 
@@ -20,6 +19,10 @@ const (
 
 	maxResponseBytes = 16 * 1024 * 1024
 
+	// methodQuery is the HTTP QUERY method the status lookups use to carry a
+	// JSON body on a safe request. net/http has no constant for it.
+	methodQuery = "QUERY"
+
 	// maxRequestTargetLength is the longest path-and-query the SDK sends. The
 	// service sits behind a proxy that rejects request lines over 8 KiB with an
 	// HTML 414, so a GET with a very long ID list is refused locally with a
@@ -27,78 +30,28 @@ const (
 	maxRequestTargetLength = 8000
 )
 
-func uniqueIDs(values []string) []string {
-	seen := make(map[string]bool, len(values))
-	ids := make([]string, 0, len(values))
-	for _, value := range values {
-		if !seen[value] {
-			seen[value] = true
-			ids = append(ids, value)
-		}
-	}
-	return ids
-}
-
-// buildIDsQuery builds the "?message_ids=...&local_ids=..." query string
-// shared by the get-status and similar lookup endpoints, CSV-joining each
-// slice and omitting empty ones entirely. It returns "" when both slices are
-// empty.
-func buildIDsQuery(messageIDs, localIDs []string) string {
-	parts := make([]string, 0, 2)
-	if csv := joinEscaped(messageIDs); csv != "" {
-		parts = append(parts, "message_ids="+csv)
-	}
-	if csv := joinEscaped(localIDs); csv != "" {
-		parts = append(parts, "local_ids="+csv)
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return "?" + strings.Join(parts, "&")
-}
-
-// joinEscaped query-escapes each value and joins them with a literal comma.
-// The service reads the comma as the list separator, and leaving it unescaped
-// keeps the URL about a third shorter than %2C would. Duplicates are dropped
-// because the service collapses them anyway.
-func joinEscaped(values []string) string {
-	seen := make(map[string]struct{}, len(values))
-	escaped := make([]string, 0, len(values))
-	for _, value := range values {
-		if _, dup := seen[value]; dup {
-			continue
-		}
-		seen[value] = struct{}{}
-		escaped = append(escaped, url.QueryEscape(value))
-	}
-	return strings.Join(escaped, ",")
-}
-
-func joinCSV(values []string) string {
-	return strings.Join(values, ",")
-}
-
 // doGet performs a single-attempt GET request against path (which may already
-// contain a query string) and decodes the envelope into T.
-func doGet[T any](ctx context.Context, c *Client, path string) (T, error) {
-	return doRequest[T](ctx, c, http.MethodGet, path, "", nil)
+// contain a query string) and decodes the envelope into the wire type W, then
+// builds the public type R from it.
+func doGet[W, R any, P builder[W, R]](ctx context.Context, c *Client, path string) (R, error) {
+	return doRequest[W, R, P](ctx, c, http.MethodGet, path, "", nil)
 }
 
 // doJSON performs a single-attempt request with a JSON-encoded body
-// and decodes the envelope into T.
-func doJSON[T any](ctx context.Context, c *Client, method, path string, body any) (T, error) {
-	var zero T
+// and decodes the response as doGet does.
+func doJSON[W, R any, P builder[W, R]](ctx context.Context, c *Client, method, path string, body any) (R, error) {
+	var zero R
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return zero, &TransportError{Message: "failed to encode request body", Err: err}
 	}
-	return doRequest[T](ctx, c, method, path, "application/json", bytes.NewReader(encoded))
+	return doRequest[W, R, P](ctx, c, method, path, "application/json", bytes.NewReader(encoded))
 }
 
 // doPostMultipart performs a single-attempt multipart/form-data POST request
-// uploading r under the "file" form field, and decodes the envelope into T.
-func doPostMultipart[T any](ctx context.Context, c *Client, path, fileName, contentType string, r io.Reader) (T, error) {
-	var zero T
+// uploading r under the "file" form field, and decodes the response as doGet does.
+func doPostMultipart[W, R any, P builder[W, R]](ctx context.Context, c *Client, path, fileName, contentType string, r io.Reader) (R, error) {
+	var zero R
 
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
@@ -126,17 +79,19 @@ func doPostMultipart[T any](ctx context.Context, c *Client, path, fileName, cont
 		return zero, &TransportError{Message: "failed to finalize multipart request body", Err: err}
 	}
 
-	return doRequest[T](ctx, c, http.MethodPost, path, writer.FormDataContentType(), &buf)
+	return doRequest[W, R, P](ctx, c, http.MethodPost, path, writer.FormDataContentType(), &buf)
 }
 
+var quoteEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+
 func escapeQuotes(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s)
+	return quoteEscaper.Replace(s)
 }
 
 // doRequest is the single choke point for every HTTP call this SDK makes. It
 // never retries: exactly one HTTP request is sent per call.
-func doRequest[T any](ctx context.Context, c *Client, method, path, contentType string, body io.Reader) (T, error) {
-	var zero T
+func doRequest[W, R any, P builder[W, R]](ctx context.Context, c *Client, method, path, contentType string, body io.Reader) (R, error) {
+	var zero R
 
 	if method == http.MethodGet {
 		if length := len(c.basePath) + len(path); length > maxRequestTargetLength {
@@ -175,32 +130,28 @@ func doRequest[T any](ctx context.Context, c *Client, method, path, contentType 
 	}
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		var envelope struct {
-			Status string          `json:"status"`
-			Data   json.RawMessage `json:"data"`
-		}
+		var envelope successEnvelope[W]
 		if err := json.Unmarshal(respBody, &envelope); err != nil {
 			return zero, &TransportError{Message: "failed to decode a successful adsefid.com API response", Err: err}
 		}
-		if envelope.Status == "error" {
-			return zero, mapErrorResponse(resp.StatusCode, respBody)
+		if envelope.Status == statusError {
+			if payload := decodeErrorPayload(respBody); payload != nil {
+				return zero, newAPIError(resp.StatusCode, payload)
+			}
+			return zero, &TransportError{Message: "the adsefid.com API returned an error status without an error object"}
 		}
-		if envelope.Status != "success" || len(envelope.Data) == 0 || string(envelope.Data) == "null" {
+		if envelope.Status != statusSuccess || envelope.Data == nil {
 			return zero, &TransportError{Message: "the adsefid.com API returned a malformed success envelope"}
 		}
-		var data T
-		if err := json.Unmarshal(envelope.Data, &data); err != nil {
-			return zero, &TransportError{Message: "failed to decode a successful adsefid.com API response", Err: err}
-		}
-		return data, nil
+		return P(envelope.Data).build()
 	}
 
 	return zero, mapErrorResponse(resp.StatusCode, respBody)
 }
 
 func mapErrorResponse(httpStatusCode int, respBody []byte) error {
-	var envelope errorEnvelope
-	if err := json.Unmarshal(respBody, &envelope); err != nil || envelope.Error == nil {
+	payload := decodeErrorPayload(respBody)
+	if payload == nil {
 		apiErr := &APIError{
 			Code:           webServiceResponseCodeUnknown,
 			Name:           "UNKNOWN_ERROR",
@@ -213,13 +164,29 @@ func mapErrorResponse(httpStatusCode int, respBody []byte) error {
 		}
 		return apiErr
 	}
+	return newAPIError(httpStatusCode, payload)
+}
 
-	code := WebServiceResponseCode(envelope.Error.Code)
+// decodeErrorPayload returns the error object of a full error envelope, or
+// nil when body is not one.
+func decodeErrorPayload(body []byte) *errorPayload {
+	var envelope errorEnvelope
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return nil
+	}
+	if payload := envelope.Error; payload != nil && payload.Code != nil && payload.Name != nil {
+		return payload
+	}
+	return nil
+}
+
+func newAPIError(httpStatusCode int, payload *errorPayload) error {
+	code := WebServiceResponseCode(*payload.Code)
 	apiErr := &APIError{
 		Code:           code,
-		Name:           envelope.Error.Name,
+		Name:           *payload.Name,
 		HTTPStatusCode: httpStatusCode,
-		Details:        envelope.Error.Details,
+		Details:        payload.Details,
 	}
 
 	if code == WebServiceResponseCodeMessageLimitReached || code == WebServiceResponseCodeRequestLimitReached || httpStatusCode == http.StatusTooManyRequests {

@@ -61,7 +61,8 @@ over an ambiguous doc reading:
 
 - `client.go` — `Client`, functional-options construction, holds `SMS`/`Messenger`/`User` service handles.
 - `request.go` — single-attempt HTTP transport, envelope decoding, error mapping. No retry logic anywhere, by design.
-- `validate.go` — client-side pre-flight checks (local_id format, length/count limits, the shared get-status id rules) that fail fast before any network call.
+- `wire.go`, `wire_sms.go`, `wire_messenger.go`, `wire_user.go` — unexported wire structs for success responses. Required fields are pointers; each `build` method reports every missing required field in one `*TransportError`. The required set is the documented non-nullable response members; nullable members stay optional. `webhooks/wire.go` does the same for deliveries.
+- `validate.go` — client-side pre-flight checks (local_id format, length/count limits, the shared status/cancel id lookup) that fail fast before any network call.
 - `errors.go` — the full error type hierarchy.
 - `enums.go` — every documented enum as typed Go constants, `MessageStatusOf`/`ErrorCodeOf` (the range split behind the `MessageStatus()`/`ErrorCode()` methods on bulk/P2P items), plus `TemplateParameterValue`. That
   type stores a number as a `json.Number` so exact wire text survives a round trip; a `number`
@@ -95,8 +96,11 @@ over an ambiguous doc reading:
 ## Development
 
 Run `make lint`/`make fmt`/`make build`/`make test` before finishing any change. Prerequisites:
-`gofmt`/`go vet` ship with the Go toolchain; `make lint` runs a pinned `golangci-lint` via `go run`
-under `GOTOOLCHAIN=go1.27.0`, because that linter cannot read export data from Go 1.27.2+.
+`gofmt`/`go vet` ship with the Go toolchain; `make lint` runs a pinned `golangci-lint` via `go run`,
+so nothing needs installing. `make fuzz` runs the native fuzz targets (`FuzzDecodeResponse`,
+`FuzzParseTime`, `FuzzWebhookVerify`) for `FUZZTIME` (default 20s) each. CI tests Go 1.22, 1.27 and
+the latest stable release, each on its own toolchain (`GOTOOLCHAIN=local`), and fuzzes on the latest
+stable leg only.
 
 Note: this repository's `.golangci.yml` is written in golangci-lint's v2 configuration schema
 (`version: "2"`), since that is the version available in this environment. It enables the same

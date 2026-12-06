@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -463,9 +464,9 @@ func TestSMSValidationRejectsBeforeSending(t *testing.T) {
 // TestGetStatusCombinedIDLimit checks the 2000-ID ceiling counts distinct
 // values, so duplicates do not push a valid call over the limit.
 func TestGetStatusCombinedIDLimit(t *testing.T) {
-	atLimit := make([]string, maxCombinedIDsLookup)
+	atLimit := make([]string, maxCombinedIDs)
 	for i := range atLimit {
-		atLimit[i] = "id-" + itoa(i)
+		atLimit[i] = "id-" + strconv.Itoa(i)
 	}
 
 	client, requests := newFixtureClient(t, "envelopes/sms.get_status.success.json")
@@ -486,7 +487,7 @@ func TestGetStatusCombinedIDLimit(t *testing.T) {
 		t.Error("the over-limit call must not reach the network")
 	}
 
-	duplicates := make([]string, maxCombinedIDsLookup+50)
+	duplicates := make([]string, maxCombinedIDs+50)
 	for i := range duplicates {
 		duplicates[i] = "same-id"
 	}
