@@ -13,6 +13,9 @@ func TestEnumsAreForwardCompatible(t *testing.T) {
 		if got := WebServiceMessageStatusDelivered.String(); got != "Delivered" {
 			t.Errorf("String() = %q", got)
 		}
+		if got := WebServiceMessageStatus(1017).String(); got != "ProcessingFailed" {
+			t.Errorf("String() = %q", got)
+		}
 		unknown := WebServiceMessageStatus(1998)
 		if got := unknown.String(); got == "" {
 			t.Error("an unknown status should still stringify")
@@ -217,6 +220,7 @@ func TestWebServiceCodeSplit(t *testing.T) {
 	}{
 		{1000, WebServiceMessageStatusScheduled, 0},
 		{1002, WebServiceMessageStatusDelivered, 0},
+		{1017, WebServiceMessageStatusProcessingFailed, 0},
 		{2025, 0, WebServiceResponseCodeReceptorBlacklisted},
 		{2014, 0, WebServiceResponseCodeInvalidReceptor},
 		{1500, 0, 0},
