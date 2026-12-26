@@ -62,6 +62,7 @@ const (
 	WebServiceMessageStatusInvalidReceiver    WebServiceMessageStatus = 1014
 	WebServiceMessageStatusUndeliverable      WebServiceMessageStatus = 1015
 	WebServiceMessageStatusSenderLimitReached WebServiceMessageStatus = 1016
+	WebServiceMessageStatusProcessingFailed   WebServiceMessageStatus = 1017
 	WebServiceMessageStatusUnknown            WebServiceMessageStatus = 1999
 )
 
@@ -101,6 +102,8 @@ func (v WebServiceMessageStatus) String() string {
 		return "Undeliverable"
 	case WebServiceMessageStatusSenderLimitReached:
 		return "SenderLimitReached"
+	case WebServiceMessageStatusProcessingFailed:
+		return "ProcessingFailed"
 	case WebServiceMessageStatusUnknown:
 		return "Unknown"
 	default:
